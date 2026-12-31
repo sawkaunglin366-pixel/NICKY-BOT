@@ -407,11 +407,11 @@ async def admin_rank_action(update, context, promote=True):
                 [
                     InlineKeyboardButton(
                         "⚙️ Permission",
-                        url=permission_url
+                        url=permission_url, style="primary"
                     ),
                     InlineKeyboardButton(
                         "🗑 Delete",
-                        callback_data=f"ap_demote:{chat.id}:{target.id}"
+                        callback_data=f"ap_demote:{chat.id}:{target.id}", style="danger"
                     )
                 ]
             ])
@@ -1361,7 +1361,7 @@ async def warn_command(update, context):
             keyboard = InlineKeyboardMarkup([[
                 InlineKeyboardButton(
                     "🔊 UNMUTE",
-                    callback_data=f"clearunmute:{chat_id}:{target.id}",
+                    callback_data=f"clearunmute:{chat_id}:{target.id}", style="success",
                 )
             ]])
         except Exception:
@@ -1371,7 +1371,7 @@ async def warn_command(update, context):
         keyboard = InlineKeyboardMarkup([[
             InlineKeyboardButton(
             "☣️𝐑𝐄𝐌𝐎𝐕𝐄☣️",
-            callback_data=f"removewarn:{chat_id}:{target.id}",
+            callback_data=f"removewarn:{chat_id}:{target.id}", style="danger",
         )
         ]])
 
@@ -1621,7 +1621,7 @@ def build_clear_panel(chat_id):
     buttons.append([
         InlineKeyboardButton(
             "📖 CONTROL PANEL GUIDE",
-            callback_data=f"clear:{chat_id}:guide",
+            callback_data=f"clear:{chat_id}:guide", style="primary",
         )
     ])
 
@@ -1642,6 +1642,7 @@ def build_clear_panel(chat_id):
             InlineKeyboardButton(
                 label,
                 callback_data=f"clear:{chat_id}:{feature}",
+                style="success" if (get_clear_setting(chat_id) if feature == "master" else get_clear_feature_setting(chat_id, feature)) else "danger",
             )
         )
 
@@ -1662,11 +1663,11 @@ def build_clear_guide(chat_id, page=1):
         buttons.append([
             InlineKeyboardButton(
                 "🔙 BACK",
-                callback_data=f"clear:{chat_id}:back",
+                callback_data=f"clear:{chat_id}:back", style="primary",
             ),
             InlineKeyboardButton(
                 "NEXT ➡️",
-                callback_data=f"clear:{chat_id}:guide2",
+                callback_data=f"clear:{chat_id}:guide2", style="primary",
             ),
         ])
 
@@ -1674,11 +1675,11 @@ def build_clear_guide(chat_id, page=1):
         buttons.append([
             InlineKeyboardButton(
                 "⬅️ PREVIOUS",
-                callback_data=f"clear:{chat_id}:guide1",
+                callback_data=f"clear:{chat_id}:guide1", style="primary",
             ),
             InlineKeyboardButton(
                 "NEXT ➡️",
-                callback_data=f"clear:{chat_id}:guide3",
+                callback_data=f"clear:{chat_id}:guide3", style="primary",
             ),
         ])
 
@@ -1686,11 +1687,11 @@ def build_clear_guide(chat_id, page=1):
         buttons.append([
             InlineKeyboardButton(
                 "⬅️ PREVIOUS",
-                callback_data=f"clear:{chat_id}:guide2",
+                callback_data=f"clear:{chat_id}:guide2", style="primary",
             ),
             InlineKeyboardButton(
                 "🔙 BACK TO PANEL",
-                callback_data=f"clear:{chat_id}:back",
+                callback_data=f"clear:{chat_id}:back", style="primary",
             ),
         ])
 
@@ -1933,7 +1934,7 @@ async def clear_on_command(update, context):
         keyboard = InlineKeyboardMarkup([[
             InlineKeyboardButton(
                 "⚙️ CLEAN SETTINGS",
-                url=f"https://t.me/nickyfk_bot?start=clean_{chat.id}",
+                url=f"https://t.me/nickyfk_bot?start=clean_{chat.id}", style="primary",
             )
         ]])
         await message.reply_text(
@@ -2402,7 +2403,7 @@ async def clear_media_handler(update, context):
         keyboard = InlineKeyboardMarkup([[
             InlineKeyboardButton(
                 "🔊 UNMUTE",
-                callback_data=f"clearunmute:{chat.id}:{user.id}",
+                callback_data=f"clearunmute:{chat.id}:{user.id}", style="success",
             )
         ]])
 
@@ -2833,11 +2834,11 @@ def build_group_reply_panel(chat_id):
     keyboard = [
         [InlineKeyboardButton(
             f"💬 Reply — {reply_label}",
-            callback_data=f"gset:reply:{chat_id}"
+            callback_data=f"gset:reply:{chat_id}", style="primary"
         )],
         [InlineKeyboardButton(
             f"🎭 Sticker — {sticker_label}",
-            callback_data=f"gset:sticker:{chat_id}"
+            callback_data=f"gset:sticker:{chat_id}", style="primary"
         )],
     ]
     return InlineKeyboardMarkup(keyboard)
@@ -2934,6 +2935,102 @@ async def group_reply_toggle_callback(update, context):
     )
 
 
+def build_dashboard_panel(chat_id, bot_username):
+    from database import get_setting
+
+    reply_on = get_setting(f"group_reply:{chat_id}", "1") == "1"
+    sticker_on = get_setting(f"group_sticker_reply:{chat_id}", "1") == "1"
+
+    keyboard = [
+        [InlineKeyboardButton(
+            f"💬 Reply — {'🟢 ON' if reply_on else '🔴 OFF'}",
+            callback_data=f"dash:reply:{chat_id}", style="success" if reply_on else "danger"
+        )],
+        [InlineKeyboardButton(
+            f"🎭 Sticker Reply — {'🟢 ON' if sticker_on else '🔴 OFF'}",
+            callback_data=f"dash:sticker:{chat_id}", style="success" if sticker_on else "danger"
+        )],
+        [InlineKeyboardButton(
+            "🧹 Auto Clean Settings",
+            url=f"https://t.me/{bot_username}?start=clean_{chat_id}", style="primary"
+        )],
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+async def dashboard_command(update, context):
+    if not await check_command(update, context):
+        return
+
+    chat = update.effective_chat
+    me = await context.bot.get_me()
+
+    await update.effective_message.reply_text(
+        "<b>𖣔 𝐍𝐈𝐂𝐊𝐘 𝐁𝐎𝐓 — GROUP DASHBOARD 𖣔</b>\n\n"
+        "<blockquote>"
+        "⚙️ Group Settings ကို ဒီနေရာမှ စီမံနိုင်ပါသည်။\n"
+        "💬 Reply နှင့် 🎭 Sticker Reply ကို ON/OFF ပြောင်းနိုင်သည်။\n"
+        "🧹 Auto Clean ကို Private Control Panel မှ စီမံနိုင်သည်။"
+        "</blockquote>",
+        reply_markup=build_dashboard_panel(chat.id, me.username),
+        parse_mode="HTML",
+    )
+
+
+async def dashboard_toggle_callback(update, context):
+    query = update.callback_query
+    if not query or not query.message:
+        return
+
+    chat = query.message.chat
+    if chat.type not in ("group", "supergroup"):
+        await query.answer("Group မှာသာ အသုံးပြုနိုင်ပါတယ်။", show_alert=True)
+        return
+
+    if not await is_admin(update, context):
+        await query.answer("Group Admin သာ ပြောင်းလဲနိုင်ပါတယ်။", show_alert=True)
+        return
+
+    parts = (query.data or "").split(":")
+    if len(parts) != 3 or parts[0] != "dash":
+        await query.answer()
+        return
+
+    kind = parts[1]
+    try:
+        target_chat_id = int(parts[2])
+    except ValueError:
+        await query.answer("Setting မှားယွင်းနေပါတယ်။", show_alert=True)
+        return
+
+    if target_chat_id != chat.id or kind not in ("reply", "sticker"):
+        await query.answer("ဒီ Button ကို အသုံးမပြုနိုင်ပါ။", show_alert=True)
+        return
+
+    from database import get_setting, set_setting
+
+    key = (
+        f"group_reply:{chat.id}"
+        if kind == "reply"
+        else f"group_sticker_reply:{chat.id}"
+    )
+
+    current = get_setting(key, "1") == "1"
+    new_value = "0" if current else "1"
+    set_setting(key, new_value)
+
+    me = await context.bot.get_me()
+
+    await query.answer(
+        ("Reply " if kind == "reply" else "Sticker Reply ")
+        + ("ON ဖြစ်သွားပါပြီ။" if new_value == "1" else "OFF ဖြစ်သွားပါပြီ။")
+    )
+
+    await query.edit_message_reply_markup(
+        reply_markup=build_dashboard_panel(chat.id, me.username)
+    )
+
+
 async def clean_private_start(update, context):
     chat = update.effective_chat
     user = update.effective_user
@@ -2955,6 +3052,7 @@ async def clean_private_start(update, context):
         await message.reply_text(
             clear_panel_text(group_id),
             reply_markup=build_clear_panel(group_id),
+                parse_mode="HTML",
         )
     except Exception:
         await message.reply_text("Group Admin ဖြစ်ကြောင်း စစ်ဆေးမရပါ။")
@@ -3022,7 +3120,15 @@ def register_group_tools(app):
             pattern=r"^mywarn$",
         )
     )
+    app.add_handler(
+        CallbackQueryHandler(
+            dashboard_toggle_callback,
+            pattern=r"^dash:(?:reply|sticker):-?\d+$",
+        )
+    )
+
     commands = [
+        ("gdashboard", dashboard_command),
         ("gstats", groupstats_command),
         ("mute", mute_command),
         ("smute", smute_command),

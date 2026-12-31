@@ -1,7 +1,11 @@
 import logging
 import asyncio
 
-from telegram import Update, MessageEntity
+from telegram import (
+    Update, MessageEntity, InlineKeyboardButton,
+    InlineKeyboardMarkup, WebAppInfo, CopyTextButton,
+    SwitchInlineQueryChosenChat,
+)
 from telegram.error import BadRequest
 from telegram.ext import ContextTypes, MessageHandler, filters
 
@@ -35,6 +39,97 @@ def get_reply_lock(chat_id):
     return _reply_locks[chat_id]
 
 _bad_media_items = set()
+
+
+
+def build_reply_keyboard(buttons, kind, item_id):
+    if not buttons:
+        return None
+
+    rows = []
+    for index, item in enumerate(buttons):
+        label = item.get("text")
+        value = item.get("value", "")
+        style = item.get("style", "primary")
+        button_type = item.get("type")
+
+        if not label:
+            continue
+
+        if button_type == "url":
+            button = InlineKeyboardButton(label, url=value, style=style)
+        elif button_type == "callback":
+            button = InlineKeyboardButton(
+                label,
+                callback_data=f"nicky_reply:{kind}:{item_id}:{index}",
+                style=style,
+            )
+        elif button_type == "web_app":
+            button = InlineKeyboardButton(
+                label, web_app=WebAppInfo(url=value), style=style
+            )
+        elif button_type == "switch_inline_query":
+            button = InlineKeyboardButton(
+                label, switch_inline_query=value, style=style
+            )
+        elif button_type == "switch_inline_query_current_chat":
+            button = InlineKeyboardButton(
+                label, switch_inline_query_current_chat=value, style=style
+            )
+        elif button_type == "switch_inline_query_chosen_chat":
+            button = InlineKeyboardButton(
+                label,
+                switch_inline_query_chosen_chat=SwitchInlineQueryChosenChat(
+                    query=value,
+                    allow_user_chats=True,
+                    allow_bot_chats=True,
+                    allow_group_chats=True,
+                    allow_channel_chats=True,
+                ),
+                style=style,
+            )
+        elif button_type == "copy_text":
+            button = InlineKeyboardButton(
+                label, copy_text=CopyTextButton(text=value), style=style
+            )
+        else:
+            continue
+
+        rows.append([button])
+
+    return InlineKeyboardMarkup(rows) if rows else None
+
+
+async def reply_button_callback(update, context):
+    query = update.callback_query
+    if not query:
+        return
+
+    try:
+        _, kind, item_id, index = query.data.split(":")
+        if kind not in ("text", "media"):
+            raise ValueError("Invalid kind")
+
+        table = "memories" if kind == "text" else "media_replies"
+        with connect() as db:
+            row = db.execute(
+                f"SELECT buttons_json FROM {table} WHERE id = ?",
+                (int(item_id),),
+            ).fetchone()
+
+        if not row:
+            raise ValueError("Missing reply")
+
+        import json
+        buttons = json.loads(row["buttons_json"] or "[]")
+        button = buttons[int(index)]
+
+        if button.get("type") != "callback":
+            raise ValueError("Invalid callback")
+
+        await query.answer(str(button.get("value", ""))[:200], show_alert=True)
+    except Exception:
+        await query.answer("ဒီ Button ကို အသုံးပြု၍မရပါ။", show_alert=True)
 
 
 async def chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -145,31 +240,18 @@ async def chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if get_setting(f"group_reply:{chat.id}", "1") != "1":
                 return
 
-        matches = find_matching_keywords(text)
-        if not matches:
-            return
-
-        # အရှည်ဆုံးကိုက်ညီသော Keyword ကိုသာ အသုံးပြုမည်။
-        # ဥပမာ "မောနင်း" ကိုက်လျှင် "နင်း" ကို ထပ်မရွေးပါ။
-        # Reply ရှိတဲ့ Keyword ကိုသာ ရွေးမယ်။
+        # Exact Match + English Case Insensitive
         keyword = None
-
         with connect() as db:
-            for candidate in matches:
-                row = db.execute("""
-                    SELECT
-                        EXISTS(
-                            SELECT 1 FROM memories WHERE keyword = ?
-                        )
-                        OR
-                        EXISTS(
-                            SELECT 1 FROM media_replies WHERE keyword = ?
-                        )
-                """, (candidate, candidate)).fetchone()
-
-                if row and row[0]:
-                    keyword = candidate
-                    break
+            rows = db.execute("""
+                SELECT keyword FROM memories
+                UNION
+                SELECT keyword FROM media_replies
+            """).fetchall()
+            keyword = next((
+                row[0] for row in rows
+                if row[0] and row[0].casefold() == text.casefold()
+            ), None)
 
         if keyword is None:
             return
@@ -188,6 +270,11 @@ async def chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     continue
 
                 try:
+                    reply_markup = build_reply_keyboard(
+                    selected.get("buttons"),
+                    selected["kind"],
+                    selected["id"],
+                )
                     if selected["kind"] == "text":
                         entities = [
                             MessageEntity.de_json(item, context.bot)
@@ -197,6 +284,7 @@ async def chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                             selected["reply"],
                             entities=entities or None,
                             reply_to_message_id=message.message_id,
+                    reply_markup=reply_markup,
                         )
                     else:
                         from pathlib import Path
@@ -224,6 +312,7 @@ async def chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         kwargs = {
                             "chat_id": chat.id,
                             "reply_to_message_id": message.message_id,
+                    "reply_markup": reply_markup,
                         }
 
                         if selected.get("caption") and file_type not in (
@@ -293,6 +382,14 @@ async def chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def register_chat_handlers(app):
+    from telegram.ext import CallbackQueryHandler
+    app.add_handler(
+        CallbackQueryHandler(
+            reply_button_callback,
+            pattern=r"^nicky_reply:",
+        )
+    )
+
     app.add_handler(
         MessageHandler(filters.ALL & ~filters.COMMAND, chat_handler)
     )

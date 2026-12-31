@@ -79,6 +79,12 @@ def init_db():
         );
         """)
 
+        memory_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(memories)")
+        }
+        if "buttons_json" not in memory_columns:
+            db.execute("ALTER TABLE memories ADD COLUMN buttons_json TEXT")
+
         defaults = {
             "auto_reply": "1",
             "group_reply": "1",
@@ -97,7 +103,7 @@ def init_db():
 
 # ---------------- MEMORY SYSTEM ----------------
 
-def add_memory(keyword, reply, entities=None):
+def add_memory(keyword, reply, entities=None, buttons=None, return_id=False):
     keyword = normalize(keyword)
     reply = reply.strip()
 
@@ -107,8 +113,9 @@ def add_memory(keyword, reply, entities=None):
     try:
         with connect() as db:
             cursor = db.execute(
-                "INSERT INTO memories(keyword, reply) VALUES(?, ?)",
-                (keyword, reply)
+                """INSERT INTO memories(keyword, reply, buttons_json)
+                   VALUES(?, ?, ?)""",
+                (keyword, reply, json.dumps(buttons or [], ensure_ascii=False))
             )
 
             if entities:
@@ -119,7 +126,7 @@ def add_memory(keyword, reply, entities=None):
                 )
 
         invalidate_keyword_cache()
-        return True
+        return cursor.lastrowid if return_id else True
 
     except sqlite3.IntegrityError:
         return False
@@ -210,9 +217,9 @@ def copy_keyword_replies(source_keyword, target_keyword):
     media_count = 0
 
     with connect() as db:
-        # Copy only text replies not already in target
+        # Copy text replies, including inline buttons
         rows = db.execute(
-            """SELECT id, reply FROM memories
+            """SELECT id, reply, buttons_json FROM memories
                WHERE keyword = ? ORDER BY id""",
             (source_keyword,)
         ).fetchall()
@@ -228,8 +235,13 @@ def copy_keyword_replies(source_keyword, target_keyword):
                 continue
 
             cursor = db.execute(
-                "INSERT INTO memories(keyword, reply) VALUES(?, ?)",
-                (target_keyword, row["reply"])
+                """INSERT INTO memories(keyword, reply, buttons_json)
+                   VALUES(?, ?, ?)""",
+                (
+                    target_keyword,
+                    row["reply"],
+                    row["buttons_json"] or "[]",
+                )
             )
 
             entity = db.execute(
@@ -247,10 +259,11 @@ def copy_keyword_replies(source_keyword, target_keyword):
 
             text_count += 1
 
-        # Copy only media records not already in target
+        # Copy media replies, including inline buttons
         media_rows = db.execute(
             """SELECT source_chat_id, source_message_id, file_type,
-                      caption, caption_entities, local_path, file_id
+                      caption, caption_entities, local_path, file_id,
+                      buttons_json
                FROM media_replies
                WHERE keyword = ? ORDER BY id""",
             (source_keyword,)
@@ -286,8 +299,8 @@ def copy_keyword_replies(source_keyword, target_keyword):
                 """INSERT INTO media_replies(
                        keyword, source_chat_id, source_message_id,
                        file_type, caption, caption_entities,
-                       local_path, file_id
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                       local_path, file_id, buttons_json
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     target_keyword,
                     row["source_chat_id"],
@@ -297,8 +310,10 @@ def copy_keyword_replies(source_keyword, target_keyword):
                     row["caption_entities"],
                     row["local_path"],
                     row["file_id"],
+                    row["buttons_json"] or "[]",
                 )
             )
+
             media_count += 1
 
     invalidate_keyword_cache()
@@ -549,6 +564,7 @@ def ensure_media_reply_table():
             "caption": "TEXT",
             "caption_entities": "TEXT",
             "local_path": "TEXT",
+        "buttons_json": "TEXT",
         }
         for name, sql_type in additions.items():
             if name not in columns:
@@ -570,6 +586,8 @@ def add_media_reply(
     source_chat_id=None,
     source_message_id=None,
     file_id=None,
+    buttons=None,
+    return_id=False,
 ):
     keyword = normalize(keyword)
 
@@ -586,7 +604,7 @@ def add_media_reply(
 
     try:
         with connect() as db:
-            db.execute("""
+            cursor = db.execute("""
                 INSERT INTO media_replies(
                     keyword,
                     source_chat_id,
@@ -595,8 +613,9 @@ def add_media_reply(
                     caption,
                     caption_entities,
                     local_path,
-                    file_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    file_id,
+                    buttons_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 keyword,
                 source_chat_id,
@@ -609,10 +628,11 @@ def add_media_reply(
                 ),
                 local_path,
                 file_id,
+                json.dumps(buttons or [], ensure_ascii=False),
             ))
 
         invalidate_keyword_cache()
-        return True
+        return cursor.lastrowid if return_id else True
 
     except sqlite3.Error as exc:
         print(f"add_media_reply database error: {exc}")
@@ -819,7 +839,8 @@ def get_next_reply_item(keyword):
                 NULL AS caption,
                 NULL AS caption_entities,
                 NULL AS local_path,
-                NULL AS file_id
+                NULL AS file_id,
+                                    m.buttons_json
             FROM memories AS m
             WHERE m.keyword = ?
 
@@ -835,7 +856,8 @@ def get_next_reply_item(keyword):
                 r.caption,
                 r.caption_entities,
                 r.local_path,
-                r.file_id
+                r.file_id,
+                                    r.buttons_json
             FROM media_replies AS r
             WHERE r.keyword = ?
 
@@ -872,11 +894,17 @@ def get_next_reply_item(keyword):
             except (TypeError, ValueError):
                 entities = []
 
+            try:
+                buttons = json.loads(row["buttons_json"] or "[]")
+            except (TypeError, ValueError):
+                buttons = []
+
             return {
                 "kind": "text",
                 "id": row["id"],
                 "reply": row["reply"],
                 "entities": entities,
+                "buttons": buttons,
             }
 
         try:
@@ -886,6 +914,11 @@ def get_next_reply_item(keyword):
         except (TypeError, ValueError):
             caption_entities = []
 
+        try:
+            buttons = json.loads(row["buttons_json"] or "[]")
+        except (TypeError, ValueError):
+            buttons = []
+
         return {
             "kind": "media",
             "id": row["id"],
@@ -894,8 +927,30 @@ def get_next_reply_item(keyword):
             "caption_entities": caption_entities,
             "local_path": row["local_path"],
             "file_id": row["file_id"],
+            "buttons": buttons,
         }
 
+
+
+
+def update_reply_buttons(kind, item_id, buttons):
+    if kind == "text":
+        table = "memories"
+    elif kind == "media":
+        table = "media_replies"
+    else:
+        return False
+
+    try:
+        with connect() as db:
+            cursor = db.execute(
+                f"UPDATE {table} SET buttons_json = ? WHERE id = ?",
+                (json.dumps(buttons or [], ensure_ascii=False), int(item_id))
+            )
+        return cursor.rowcount > 0
+    except (sqlite3.Error, TypeError, ValueError) as exc:
+        print(f"update_reply_buttons error: {exc}")
+        return False
 
 
 def delete_reply_item(kind, item_id):

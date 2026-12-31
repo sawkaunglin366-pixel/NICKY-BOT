@@ -1,4 +1,5 @@
 import logging
+import copy
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     ContextTypes, CommandHandler, CallbackQueryHandler,
@@ -8,7 +9,7 @@ from telegram.ext import (
 from config import OWNER_ID
 
 logger = logging.getLogger(__name__)
-from database import add_media_reply, get_reply_items, delete_reply_item
+from database import add_media_reply, get_reply_items, delete_reply_item, update_reply_buttons
 from database import (
     add_memory,
     delete_keyword,
@@ -122,11 +123,11 @@ def build_delreply_page(keyword, page=0):
         keyboard.append([
             InlineKeyboardButton(
                 f"👁 Preview #{item_id}",
-                callback_data=f"drp:p:{kind}:{item_id}:{page}"
+                callback_data=f"drp:p:{kind}:{item_id}:{page}", style="primary"
             ),
             InlineKeyboardButton(
                 f"🗑 Delete #{item_id}",
-                callback_data=f"drp:d:{kind}:{item_id}:{page}"
+                callback_data=f"drp:d:{kind}:{item_id}:{page}", style="danger"
             )
         ])
 
@@ -136,7 +137,7 @@ def build_delreply_page(keyword, page=0):
         nav.append(
             InlineKeyboardButton(
                 "⬅️ Back",
-                callback_data=f"drp:n:{page - 1}"
+                callback_data=f"drp:n:{page - 1}", style="primary"
             )
         )
 
@@ -144,7 +145,7 @@ def build_delreply_page(keyword, page=0):
         nav.append(
             InlineKeyboardButton(
                 "Next ➡️",
-                callback_data=f"drp:n:{page + 1}"
+                callback_data=f"drp:n:{page + 1}", style="primary"
             )
         )
 
@@ -495,7 +496,7 @@ def settings_keyboard():
         rows.append([
             InlineKeyboardButton(
                 f"{label}: {status}",
-                callback_data=f"setting:{name}"
+                callback_data=f"setting:{name}", style="success" if enabled else "danger"
             )
         ])
 
@@ -620,6 +621,113 @@ async def setgroupgoodbye_command(update, context):
 
     await msg.reply_text("✅ Group Goodbye Custom Message သိမ်းပြီးပါပြီ။")
 
+async def send_command(update, context):
+    if not is_owner(update):
+        return
+
+    message = update.effective_message
+    chat = update.effective_chat
+
+    if not message:
+        return
+
+    if chat.type in ("group", "supergroup"):
+        raw = message.text if message.text is not None else (message.caption or "")
+        parts = raw.split(maxsplit=1)
+        text = parts[1] if len(parts) > 1 else ""
+
+        if text:
+            prefix_units = len(raw[:len(raw) - len(text)].encode("utf-16-le")) // 2
+            source_entities = (
+                message.entities if message.text is not None
+                else message.caption_entities
+            ) or []
+
+            entities = []
+            for entity in source_entities:
+                entity_start = entity.offset
+                entity_end = entity.offset + entity.length
+
+                if entity_end <= prefix_units:
+                    continue
+
+                clipped_start = max(entity_start, prefix_units)
+                adjusted = copy.copy(entity)
+                adjusted.offset = clipped_start - prefix_units
+                adjusted.length = entity_end - clipped_start
+                entities.append(adjusted)
+
+            try:
+                has_media = bool(
+                    message.photo or message.video or message.animation
+                    or message.document or message.audio or message.voice
+                )
+
+                if has_media:
+                    await context.bot.copy_message(
+                        chat_id=chat.id,
+                        from_chat_id=message.chat_id,
+                        message_id=message.message_id,
+                        caption=text,
+                        caption_entities=entities,
+                        reply_markup=message.reply_markup,
+                    )
+                else:
+                    await context.bot.send_message(
+                        chat_id=chat.id,
+                        text=text,
+                        entities=entities,
+                        reply_markup=message.reply_markup,
+                    )
+
+                await message.delete()
+            except Exception:
+                logger.exception("GROUP SE TEXT/MEDIA FAILED")
+                await message.reply_text("❌ စာသား သို့မဟုတ် Media ပို့မရပါ။")
+            return
+
+        original = message.reply_to_message
+        if not original:
+            await message.reply_text(
+                "⚠️ စာသားပို့ရန် .se စာသား ရိုက်ပါ။ "
+                "မူရင်း Message ပို့ရန် Reply ထောက်ပြီး .se ရိုက်ပါ။"
+            )
+            return
+
+        try:
+            await context.bot.copy_message(
+                chat_id=chat.id,
+                from_chat_id=original.chat_id,
+                message_id=original.message_id,
+                reply_markup=original.reply_markup
+            )
+            await message.delete()
+        except Exception:
+            logger.exception("GROUP SE COPY FAILED")
+            await message.reply_text("❌ Message ပို့မရပါ။")
+        return
+
+    if chat.type == "private":
+        if message.reply_to_message:
+            original = message.reply_to_message
+            try:
+                await context.bot.copy_message(
+                    chat_id=-1005674021856,
+                    from_chat_id=original.chat_id,
+                    message_id=original.message_id,
+                    reply_markup=original.reply_markup
+                )
+                await message.reply_text("✅ Group ထဲ ပို့ပြီးပါပြီ။")
+            except Exception:
+                logger.exception("OWNER GROUP COPY FAILED")
+                await message.reply_text("❌ Copy ပို့မရပါ။")
+            return
+
+        prompt = await message.reply_text(
+            "📩 ပို့လိုသော မူရင်း Message ကို ဒီစာကို Reply ပြန်ပို့ပါ။"
+        )
+        context.user_data["waiting_send_message"] = prompt.message_id
+
 async def joinsend_command(update, context):
     if not is_owner(update):
         return
@@ -645,6 +753,29 @@ async def joinsend_reply_handler(update, context):
     if not message:
         return
 
+    send_prompt = context.user_data.get("waiting_send_message")
+
+    if send_prompt:
+        if (
+            not message.reply_to_message
+            or message.reply_to_message.message_id != send_prompt
+        ):
+            return
+
+        try:
+            await context.bot.copy_message(
+                chat_id=-1005674021856,
+                from_chat_id=message.chat_id,
+                message_id=message.message_id,
+                reply_markup=message.reply_markup
+            )
+            context.user_data.pop("waiting_send_message", None)
+            await message.reply_text("✅ မူရင်း Message ကို Group ထဲ ပို့ပြီးပါပြီ။")
+        except Exception:
+            logger.exception("OWNER GROUP COPY FAILED")
+            await message.reply_text("❌ Copy ပို့မရပါ။ Group Permission စစ်ပါ။")
+        return
+
     prompt_id = context.user_data.get("waiting_join_text")
     if not prompt_id:
         return
@@ -658,10 +789,8 @@ async def joinsend_reply_handler(update, context):
         )
         return
 
-    # Save the original Telegram message instead of converting it to text
     set_setting("join_start_chat_id", message.chat_id)
     set_setting("join_start_message_id", message.message_id)
-
     context.user_data.pop("waiting_join_text", None)
 
     await message.reply_text(
@@ -669,8 +798,8 @@ async def joinsend_reply_handler(update, context):
     )
 
 
-
 def register_owner_handlers(app):
+    app.add_handler(MessageHandler((filters.ChatType.GROUPS | filters.ChatType.PRIVATE) & (filters.Regex(r"^\.se(?:@\w+)?(?:\s|$)") | filters.CaptionRegex(r"^\.se(?:@\w+)?(?:\s|$)")), send_command), group=10)
     app.add_handler(CommandHandler("joinsend", joinsend_command))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & ~filters.COMMAND, joinsend_reply_handler), group=1)
 
@@ -697,6 +826,9 @@ def register_owner_handlers(app):
 
     app.add_handler(CallbackQueryHandler(settings_callback, pattern=r"^setting:"))
     app.add_handler(CallbackQueryHandler(delreply_callback, pattern=r"^drp:"))
+    app.add_handler(CallbackQueryHandler(reply_button_builder_callback, pattern=r"^arb:"))
+    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, reply_button_input_handler), group=-3)
+
     app.add_handler(CommandHandler("addreply", addreply_command))
     app.add_handler(CommandHandler("addreplysame", addreplysame_command))
     app.add_handler(
@@ -733,6 +865,192 @@ def extract_media(source):
     return None, None
 
 
+
+def reply_builder_menu(buttons):
+    keyboard = [
+        [InlineKeyboardButton("➕ Add Button", callback_data="arb:add")],
+    ]
+    if buttons:
+        keyboard.append([
+            InlineKeyboardButton("📋 Preview Buttons", callback_data="arb:preview")
+        ])
+    keyboard.extend([
+        [InlineKeyboardButton("✅ Finish & Save", callback_data="arb:finish")],
+        [InlineKeyboardButton("❌ Cancel", callback_data="arb:cancel")],
+    ])
+    return InlineKeyboardMarkup(keyboard)
+
+
+async def start_reply_button_builder(msg, context, kind, item_id, keyword):
+    context.user_data["arb_pending"] = {
+        "kind": kind,
+        "id": int(item_id),
+        "keyword": keyword,
+        "buttons": [],
+        "phase": None,
+    }
+    await msg.reply_text(
+        f"🎛 Inline Button Builder\n🔑 Keyword: {keyword}\n🔘 Buttons: 0",
+        reply_markup=reply_builder_menu([])
+    )
+
+
+async def reply_button_builder_callback(update, context):
+    query = update.callback_query
+    if not query:
+        return
+    if query.from_user.id != OWNER_ID:
+        await query.answer("Owner သာ အသုံးပြုနိုင်ပါသည်။", show_alert=True)
+        return
+
+    pending = context.user_data.get("arb_pending")
+    data = query.data or ""
+    if not pending:
+        await query.answer("Builder Session မရှိတော့ပါ။", show_alert=True)
+        return
+
+    if data == "arb:add":
+        types = [
+            ("🌐 URL", "url"),
+            ("💬 Callback", "callback"),
+            ("📱 Web App", "web_app"),
+            ("🔎 Switch Inline", "switch_inline_query"),
+            ("💬 Switch Current Chat", "switch_inline_query_current_chat"),
+            ("👥 Switch Chosen Chat", "switch_inline_query_chosen_chat"),
+            ("📋 Copy Text", "copy_text"),
+        ]
+        keyboard = [
+            [InlineKeyboardButton(label, callback_data=f"arb:type:{kind}")]
+            for label, kind in types
+        ]
+        keyboard.append([InlineKeyboardButton("↩️ Back", callback_data="arb:back")])
+        await query.edit_message_text(
+            "Button အမျိုးအစား ရွေးချယ်ပါ။",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+        await query.answer()
+        return
+
+    if data == "arb:back":
+        await query.edit_message_text(
+            f"🎛 Button Builder\n🔑 {pending['keyword']}\n"
+            f"🔘 Buttons: {len(pending['buttons'])}",
+            reply_markup=reply_builder_menu(pending["buttons"])
+        )
+        await query.answer()
+        return
+
+    if data.startswith("arb:type:"):
+        kind = data.split(":", 2)[2]
+        pending["new_button"] = {"type": kind}
+        pending["phase"] = "label"
+        await query.edit_message_text("Button မှာ ပေါ်မယ့် စာသားကို ပို့ပါ။ (အများဆုံး 64 characters)")
+        await query.answer()
+        return
+
+    if data.startswith("arb:style:"):
+        style = data.split(":", 2)[2]
+        button = pending.get("new_button")
+        if not button:
+            await query.answer("Button Data မရှိပါ။", show_alert=True)
+            return
+        button["style"] = style
+        pending["buttons"].append(button)
+        pending.pop("new_button", None)
+        pending["phase"] = None
+        await query.edit_message_text(
+            f"🎛 Button Builder\n🔑 {pending['keyword']}\n"
+            f"🔘 Buttons: {len(pending['buttons'])}",
+            reply_markup=reply_builder_menu(pending["buttons"])
+        )
+        await query.answer("Button ထည့်ပြီးပါပြီ။")
+        return
+
+    if data == "arb:preview":
+        lines = [
+            f"{i}. {b['text']} — {b['type']} [{b.get('style', 'primary')}]"
+            for i, b in enumerate(pending["buttons"], 1)
+        ]
+        await query.answer("\n".join(lines)[:1900] or "Button မရှိသေးပါ။", show_alert=True)
+        return
+
+    if data == "arb:finish":
+        saved = update_reply_buttons(pending["kind"], pending["id"], pending["buttons"])
+        if not saved:
+            await query.answer("Database Update မအောင်မြင်ပါ။", show_alert=True)
+            return
+        context.user_data.pop("arb_pending", None)
+        await query.edit_message_text(
+            f"✅ Buttons သိမ်းပြီးပါပြီ။\n🔑 {pending['keyword']}\n"
+            f"🔘 Buttons: {len(pending['buttons'])}"
+        )
+        await query.answer()
+        return
+
+    if data == "arb:cancel":
+        context.user_data.pop("arb_pending", None)
+        await query.edit_message_text("Button Builder ပယ်ဖျက်ပြီးပါပြီ။ Reply ကို Button မပါဘဲ သိမ်းထားပါတယ်။")
+        await query.answer()
+        return
+
+    await query.answer()
+
+
+async def reply_button_input_handler(update, context):
+    if not is_owner(update):
+        return
+    pending = context.user_data.get("arb_pending")
+    if not pending or not pending.get("phase"):
+        return
+    message = update.effective_message
+    if not message or not message.text:
+        return
+
+    value = message.text.strip()
+    phase = pending["phase"]
+
+    if phase == "label":
+        if not value or len(value) > 64:
+            await message.reply_text("Button စာသားကို 1 မှ 64 characters အတွင်း ပို့ပါ။")
+            return
+        pending["new_button"]["text"] = value
+        pending["phase"] = "value"
+        prompts = {
+            "url": "ဖွင့်မယ့် URL ကို ပို့ပါ။",
+            "callback": "Button နှိပ်တဲ့အခါ ပြမယ့် Alert စာသားကို ပို့ပါ။",
+            "web_app": "Web App HTTPS URL ကို ပို့ပါ။",
+            "switch_inline_query": "Inline Query စာသားကို ပို့ပါ။",
+            "switch_inline_query_current_chat": "လက်ရှိ Chat ထဲထည့်မယ့် Query ကို ပို့ပါ။",
+            "switch_inline_query_chosen_chat": "Chosen Chat အတွက် Query ကို ပို့ပါ။",
+            "copy_text": "Copy လုပ်စေချင်တဲ့ စာသားကို ပို့ပါ။",
+        }
+        await message.reply_text(prompts[pending["new_button"]["type"]])
+        return
+
+    if phase == "value":
+        kind = pending["new_button"]["type"]
+        if kind in ("url", "web_app"):
+            from urllib.parse import urlparse
+            parsed = urlparse(value)
+            allowed = ("https",) if kind == "web_app" else ("https", "http")
+            if parsed.scheme not in allowed or not parsed.netloc:
+                await message.reply_text("မှန်ကန်တဲ့ URL ကို ပြန်ပို့ပါ။")
+                return
+        if kind == "copy_text" and len(value) > 256:
+            await message.reply_text("Copy Text အများဆုံး 256 characters ဖြစ်ရပါမယ်။")
+            return
+
+        pending["new_button"]["value"] = value
+        pending["phase"] = "style"
+        keyboard = [[
+            InlineKeyboardButton("🔵 Blue", callback_data="arb:style:primary"),
+            InlineKeyboardButton("🟢 Green", callback_data="arb:style:success"),
+            InlineKeyboardButton("🔴 Red", callback_data="arb:style:danger"),
+        ]]
+        await message.reply_text("Button အရောင် ရွေးချယ်ပါ။", reply_markup=InlineKeyboardMarkup(keyboard))
+
+
+
 async def addreply_command(update, context):
     if not is_owner(update):
         return
@@ -763,11 +1081,10 @@ async def addreply_command(update, context):
             keyword,
             source.text,
             entities=[e.to_dict() for e in (source.entities or [])],
+            return_id=True,
         )
         if saved:
-            await msg.reply_text(
-                f"✅ Text သိမ်းပြီးပါပြီ။\n🔑 {keyword}"
-            )
+            await start_reply_button_builder(msg, context, "text", saved, keyword)
         else:
             await msg.reply_text("⚠️ Text သိမ်းမရပါ။")
         return
@@ -801,9 +1118,10 @@ async def addreply_command(update, context):
             source_chat_id=source.chat_id,
             source_message_id=source.message_id,
             file_id=file_id,
+            return_id=True,
         )
         if saved:
-            await msg.reply_text("✅ App File သိမ်းပြီးပါပြီ။")
+            await start_reply_button_builder(msg, context, "media", saved, keyword)
         else:
             await msg.reply_text("⚠️ Database ထဲ သိမ်းမရပါ။")
         return
@@ -857,6 +1175,7 @@ async def addreply_command(update, context):
             source_chat_id=source.chat_id,
             source_message_id=source.message_id,
             file_id=file_id,
+                return_id=True,
         )
 
         if not saved:
@@ -870,6 +1189,8 @@ async def addreply_command(update, context):
             f"📦 {file_type}\n"
             f"💾 Local File"
         )
+
+        await start_reply_button_builder(msg, context, "media", saved, keyword)
 
     except Exception:
         if target:
@@ -999,13 +1320,13 @@ async def dt_command(update, context):
             [
                 InlineKeyboardButton(
                     "🗑 1. Delete All",
-                    callback_data="dt:all:0"
+                    callback_data="dt:all:0", style="danger"
                 )
             ],
             [
                 InlineKeyboardButton(
                     "📋 2. Delete One",
-                    callback_data="dt:one:0:0"
+                    callback_data="dt:one:0:0", style="primary"
                 )
             ]
         ])
@@ -1054,7 +1375,7 @@ async def dt_render_list(query, context, prompt_id, page=0):
         keyboard.append([
             InlineKeyboardButton(
                 label,
-                callback_data=f"dt:del:{prompt_id}:{kind}:{item_id}:{page}"
+                callback_data=f"dt:del:{prompt_id}:{kind}:{item_id}:{page}", style="danger"
             )
         ])
 
@@ -1064,7 +1385,7 @@ async def dt_render_list(query, context, prompt_id, page=0):
         navigation.append(
             InlineKeyboardButton(
                 "⬅️ Previous",
-                callback_data=f"dt:one:{prompt_id}:{page - 1}"
+                callback_data=f"dt:one:{prompt_id}:{page - 1}", style="primary"
             )
         )
 
@@ -1072,7 +1393,7 @@ async def dt_render_list(query, context, prompt_id, page=0):
         navigation.append(
             InlineKeyboardButton(
                 "Next ➡️",
-                callback_data=f"dt:one:{prompt_id}:{page + 1}"
+                callback_data=f"dt:one:{prompt_id}:{page + 1}", style="primary"
             )
         )
 
@@ -1082,7 +1403,7 @@ async def dt_render_list(query, context, prompt_id, page=0):
     keyboard.append([
         InlineKeyboardButton(
             "↩️ Back",
-            callback_data=f"dt:back:{prompt_id}"
+            callback_data=f"dt:back:{prompt_id}", style="primary"
         )
     ])
 
@@ -1162,13 +1483,13 @@ async def dt_callback(update, context):
                 [
                     InlineKeyboardButton(
                         "🗑 1. Delete All",
-                        callback_data=f"dt:all:{prompt_id}"
+                        callback_data=f"dt:all:{prompt_id}", style="danger"
                     )
                 ],
                 [
                     InlineKeyboardButton(
                         "📋 2. Delete One",
-                        callback_data=f"dt:one:{prompt_id}:0"
+                        callback_data=f"dt:one:{prompt_id}:0", style="primary"
                     )
                 ]
             ])
@@ -1179,7 +1500,6 @@ async def setwelcome_command(update, context):
     if not is_owner(update):
         return
 
-    import json
     from database import connect
 
     message = update.effective_message
@@ -1187,40 +1507,38 @@ async def setwelcome_command(update, context):
 
     if not source:
         await message.reply_text(
-            "⚠️ Welcome အဖြစ်ထားမဲ့ Message ကို Reply လုပ်ပြီး /setwelcome ပို့ပါ။"
+            "⚠️ Welcome အဖြစ်ထားမဲ့ မူရင်း Message ကို Reply လုပ်ပြီး /setwelcome ပို့ပါ။"
         )
         return
 
-    welcome_text = source.text or source.caption
-    entities = source.entities if source.text else source.caption_entities
-
-    if not welcome_text:
-        await message.reply_text(
-            "⚠️ စာသားပါသော Welcome Message ကို Reply လုပ်ပေးပါ။"
-        )
-        return
-
-    entities_data = [
-        entity.to_dict()
-        for entity in (entities or [])
-    ]
+    if source.text:
+        welcome_html = source.text_html_urled
+        welcome_kind = "text"
+    elif source.caption:
+        welcome_html = source.caption_html_urled
+        welcome_kind = "caption"
+    else:
+        welcome_html = ""
+        welcome_kind = "media"
 
     with connect() as db:
         values = {
             "welcome_chat_id": str(source.chat_id),
             "welcome_message_id": str(source.message_id),
-            "welcome_text": welcome_text,
-            "welcome_entities": json.dumps(entities_data, ensure_ascii=False),
+            "welcome_html": welcome_html or "",
+            "welcome_kind": welcome_kind,
         }
-
         for name, value in values.items():
             db.execute(
                 "INSERT OR REPLACE INTO settings(name, value) VALUES(?, ?)",
                 (name, value)
             )
 
-    await message.reply_text(
-        "✅ Custom Welcome သိမ်းပြီးပါပြီ။\n"
-        "Premium Emoji နဲ့ စာသားပုံစံတွေကိုလည်း သိမ်းထားပါတယ်။"
-    )
+        db.execute(
+            "DELETE FROM settings WHERE name IN (?, ?)",
+            ("welcome_text", "welcome_entities")
+        )
 
+    await message.reply_text(
+        "✅ မူရင်း Welcome Message ID နဲ့ Formatting သိမ်းပြီးပါပြီ။"
+    )

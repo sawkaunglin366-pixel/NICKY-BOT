@@ -7,6 +7,15 @@ from database import connect
 
 logger = logging.getLogger(__name__)
 
+async def _delete_profile_notification(message):
+    try:
+        await asyncio.sleep(30)
+        await message.delete()
+    except Exception:
+        logger.debug("Profile notification auto-delete failed", exc_info=True)
+
+
+
 _table_ready = False
 POLL_INTERVAL = 300
 
@@ -213,19 +222,21 @@ async def _check_profile_changes(bot, chat, user):
         )
 
         if photo_changed and photo_file_id:
-            await bot.send_photo(
+            sent_message = await bot.send_photo(
                 chat_id=chat.id,
                 photo=photo_file_id,
                 caption=text,
                 parse_mode="HTML",
             )
         else:
-            await bot.send_message(
+            sent_message = await bot.send_message(
                 chat_id=chat.id,
                 text=text,
                 parse_mode="HTML",
                 disable_web_page_preview=True,
             )
+
+        asyncio.create_task(_delete_profile_notification(sent_message))
 
     except Exception:
         logger.exception("Profile watch error")

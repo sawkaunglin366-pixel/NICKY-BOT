@@ -341,7 +341,7 @@ def main():
     print("PRIVATE CHAT: READY")
 
     app.run_polling(
-        drop_pending_updates=True,
+        drop_pending_updates=False,
         allowed_updates=Update.ALL_TYPES
     )
 

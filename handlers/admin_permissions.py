@@ -116,7 +116,7 @@ def make_panel(chat_id, user_id, member):
         buttons.append(
             InlineKeyboardButton(
                 f"{icon} {label} {status}",
-                callback_data=f"ap_t|{chat_id}|{user_id}|{key}"
+                callback_data=f"ap_t|{chat_id}|{user_id}|{key}", style="primary"
             )
         )
 
@@ -126,7 +126,7 @@ def make_panel(chat_id, user_id, member):
     rows.append([
         InlineKeyboardButton(
             "🔄 Refresh",
-            callback_data=f"ap_r|{chat_id}|{user_id}"
+            callback_data=f"ap_r|{chat_id}|{user_id}", style="primary"
         )
     ])
 

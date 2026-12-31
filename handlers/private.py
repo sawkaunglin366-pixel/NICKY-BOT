@@ -73,41 +73,55 @@ async def send_custom_welcome(
 
     keyboard = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("👑 Owner", url="https://t.me/Fkofficial1"),
-            InlineKeyboardButton("📢 Channel", url="https://t.me/funksato")
+            InlineKeyboardButton("👑 Owner", url="https://t.me/Fkofficial1", style="primary"),
+            InlineKeyboardButton("📢 Channel", url="https://t.me/funksato", style="primary")
         ],
         [
-            InlineKeyboardButton("➕ ADD ME", url=add_url)
+            InlineKeyboardButton("➕ ADD ME", url=add_url, style="success")
         ],
         [
-            InlineKeyboardButton("📖 HELP", callback_data="help:all")
+            InlineKeyboardButton("📖 HELP", callback_data="help:all", style="primary")
         ]
     ])
 
     with connect() as db:
         rows = db.execute(
-            "SELECT name, value FROM settings WHERE name IN (?, ?)",
-            ("welcome_text", "welcome_entities")
+            "SELECT name, value FROM settings WHERE name IN (?, ?, ?, ?)",
+            (
+                "welcome_chat_id",
+                "welcome_message_id",
+                "welcome_html",
+                "welcome_kind"
+            )
         ).fetchall()
 
     settings = {row["name"]: row["value"] for row in rows}
-    welcome_text = settings.get("welcome_text")
-    entities_json = settings.get("welcome_entities", "[]")
+    source_chat_id = settings.get("welcome_chat_id")
+    source_message_id = settings.get("welcome_message_id")
+    welcome_html = settings.get("welcome_html", "")
+    welcome_kind = settings.get("welcome_kind", "media")
 
-    if welcome_text:
+    if source_chat_id and source_message_id:
         try:
-            if user:
-                first_name = html.escape(user.first_name or "Unknown")
-                last_name = html.escape(user.last_name or "")
-                full_name = f"{first_name} {last_name}".strip()
+            copied = await context.bot.copy_message(
+                chat_id=chat_id,
+                from_chat_id=int(source_chat_id),
+                message_id=int(source_message_id),
+                reply_to_message_id=reply_to_message_id,
+                reply_markup=keyboard
+            )
 
-                mention = (
-                    f'<a href="tg://user?id={user.id}">'
-                    f'{first_name}</a>'
+            if user and welcome_html and welcome_kind in ("text", "caption"):
+                first_name = html.escape(user.first_name or "Unknown", quote=True)
+                full_name = html.escape(
+                    " ".join(filter(None, [user.first_name, user.last_name])) or "Unknown",
+                    quote=True
                 )
-
+                mention = (
+                    f'<a href="tg://user?id={user.id}">{first_name}</a>'
+                )
                 username = (
-                    f"@{html.escape(user.username)}"
+                    "@" + html.escape(user.username, quote=True)
                     if user.username else "မရှိပါ"
                 )
 
@@ -119,29 +133,32 @@ async def send_custom_welcome(
                     "{joined_time}": get_time(),
                 }
 
+                edited_html = welcome_html
                 for key, value in replacements.items():
-                    welcome_text = welcome_text.replace(key, value)
+                    edited_html = edited_html.replace(key, value)
 
-            entity_data = json.loads(entities_json or "[]")
-            entities = [
-                MessageEntity.de_json(item, context.bot)
-                for item in entity_data
-            ]
+                if welcome_kind == "text":
+                    await context.bot.edit_message_text(
+                        chat_id=chat_id,
+                        message_id=copied.message_id,
+                        text=edited_html,
+                        parse_mode="HTML",
+                        reply_markup=keyboard
+                    )
+                else:
+                    await context.bot.edit_message_caption(
+                        chat_id=chat_id,
+                        message_id=copied.message_id,
+                        caption=edited_html,
+                        parse_mode="HTML",
+                        reply_markup=keyboard
+                    )
 
-            await context.bot.send_message(
-                chat_id=chat_id,
-                text=welcome_text,
-                entities=entities or None,
-                parse_mode="HTML" if user else None,
-                reply_to_message_id=reply_to_message_id,
-                reply_markup=keyboard
-            )
             return
 
         except Exception as e:
-            print(f"CUSTOM WELCOME SEND ERROR: {e}")
+            print(f"ORIGINAL WELCOME COPY/EDIT ERROR: {e}")
 
-    # Custom message မရှိလျှင် Default Welcome
     if user:
         try:
             await context.bot.send_message(
@@ -156,6 +173,8 @@ async def send_custom_welcome(
             print(f"DEFAULT WELCOME SEND ERROR: {e}")
 
     print("WELCOME MESSAGE မပို့နိုင်ပါ။")
+
+
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
     user = update.effective_user
@@ -228,13 +247,15 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [
             InlineKeyboardButton(
                 "📢 JOIN CHANNEL",
-                url=CHANNEL_URL
+                url=CHANNEL_URL,
+                style="success",
             )
         ],
         [
             InlineKeyboardButton(
                 "✅ စစ်ဆေးမည်",
-                callback_data="check_channel_join"
+                callback_data="check_channel_join",
+                style="primary",
             )
         ]
     ])

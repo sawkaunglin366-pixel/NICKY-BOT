@@ -322,23 +322,23 @@ def adsbu_keyboard():
         [
             InlineKeyboardButton(
                 "➕ Add Button",
-                callback_data="adsbu:add",
+                callback_data="adsbu:add", style="success",
             )
         ],
         [
             InlineKeyboardButton(
                 "👁 Preview",
-                callback_data="adsbu:preview",
+                callback_data="adsbu:preview", style="primary",
             ),
             InlineKeyboardButton(
                 "🚀 Publish Ads",
-                callback_data="adsbu:publish",
+                callback_data="adsbu:publish", style="success",
             ),
         ],
         [
             InlineKeyboardButton(
                 "❌ Cancel",
-                callback_data="adsbu:cancel",
+                callback_data="adsbu:cancel", style="danger",
             )
         ],
     ])
@@ -348,10 +348,34 @@ def make_ad_buttons(buttons):
     rows = []
 
     for item in buttons:
+        name = item["name"].strip().lower()
+        url = item["url"].strip().lower()
+
+        danger_words = (
+            "cancel", "remove", "delete", "close",
+            "ဖျက်", "ပယ်", "ပိတ်",
+        )
+        success_words = (
+            "join", "subscribe", "channel", "group",
+            "ဝင်ရန်", "ဝင်ပါ",
+        )
+
+        if any(word in name for word in danger_words):
+            style = "danger"
+        elif (
+            any(word in name for word in success_words)
+            or "t.me/+" in url
+            or "t.me/joinchat/" in url
+        ):
+            style = "success"
+        else:
+            style = "primary"
+
         rows.append([
             InlineKeyboardButton(
                 item["name"],
                 url=item["url"],
+                style=style,
             )
         ])
 
@@ -399,7 +423,7 @@ async def adsbu_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [
                 InlineKeyboardButton(
                     "❌ Cancel",
-                    callback_data="adsbu:cancel",
+                    callback_data="adsbu:cancel", style="danger",
                 )
             ]
         ]),

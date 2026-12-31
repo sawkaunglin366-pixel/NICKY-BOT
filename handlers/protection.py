@@ -473,11 +473,11 @@ async def send_member_card(context, chat_id, user, event_type, group_title):
     keyboard = InlineKeyboardMarkup([[
         InlineKeyboardButton(
             "➕ ADD ME",
-            url=f"https://t.me/{bot_info.username}?startgroup=true"
+            url=f"https://t.me/{bot_info.username}?startgroup=true", style="success"
         ),
         InlineKeyboardButton(
             "❌ CLOSE",
-            callback_data="member_card_close"
+            callback_data="member_card_close", style="danger"
         )
     ]])
 
@@ -706,10 +706,10 @@ async def add_report_command(update, context):
     me = await context.bot.get_me()
     keyboard = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("❌ Close", callback_data="add_report_close"),
+            InlineKeyboardButton("❌ Close", callback_data="add_report_close", style="danger"),
             InlineKeyboardButton(
                 "➕ Add me",
-                url=f"https://t.me/{me.username}?startgroup=true"
+                url=f"https://t.me/{me.username}?startgroup=true", style="success"
             )
         ]
     ])
@@ -898,6 +898,30 @@ async def chat_member_update_handler(update, context):
         )
 
     elif was_member and not now_member:
+        # Auto-ban members who voluntarily leave.
+        # Telegram already bans users whose new status is "kicked".
+        if old_status not in ("administrator", "creator"):
+            if new_status == "left":
+                try:
+                    await context.bot.ban_chat_member(
+                        chat_id=chat.id,
+                        user_id=user.id
+                    )
+                    logger.info(
+                        "AUTO BAN SUCCESS: group=%s user=%s",
+                        chat.id, user.id
+                    )
+                except Exception:
+                    logger.exception(
+                        "AUTO BAN FAILED: group=%s user=%s",
+                        chat.id, user.id
+                    )
+            elif new_status == "kicked":
+                logger.info(
+                    "USER ALREADY BANNED BY KICK: group=%s user=%s",
+                    chat.id, user.id
+                )
+
         record_group_member_event(
             chat.id, user.id, "leave",
             __import__("datetime").datetime.now(

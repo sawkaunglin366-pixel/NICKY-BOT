@@ -113,7 +113,7 @@ async def build_help_text(context, user, chat):
 
 def help_keyboard():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("⬅️ BACK", callback_data="help:back")]
+        [InlineKeyboardButton("⬅️ BACK", callback_data="help:back", style="primary")]
     ])
 
 
