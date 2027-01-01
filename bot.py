@@ -14,7 +14,7 @@ from telegram.ext import ApplicationBuilder, MessageHandler, CommandHandler, fil
 from handlers.profile_watch import profile_polling_loop
 from telegram.request import HTTPXRequest
 from config import BOT_TOKEN, OWNER_ID
-from database import init_db, init_friend_settings, get_groups, remove_group
+from database import init_db, init_friend_settings, ensure_media_reply_table, get_groups, remove_group
 
 from handlers.owner import register_owner_handlers
 from handlers.private import register_private_handlers
@@ -293,6 +293,7 @@ async def shutdown_background_tasks(application):
 
 def main():
     init_db()
+    ensure_media_reply_table()
     init_friend_settings()
 
     request = HTTPXRequest(
