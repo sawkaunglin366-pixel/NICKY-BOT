@@ -1509,7 +1509,8 @@ async def info_command(update, context):
 
 
 def get_clear_db():
-    db_path = Path(__file__).resolve().parent.parent / "database" / "clear_settings.db"
+    from paths import DATA_ROOT
+    db_path = DATA_ROOT / "database" / "clear_settings.db"
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     with sqlite3.connect(db_path) as conn:

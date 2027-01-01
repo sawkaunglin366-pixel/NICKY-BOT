@@ -12,7 +12,9 @@ def invalidate_keyword_cache():
     _keyword_cache = None
 
 
-DB_PATH = Path(__file__).parent / "data" / "memory.db"
+from paths import DATA_ROOT
+
+DB_PATH = DATA_ROOT / "data" / "memory.db"
 
 
 def connect():

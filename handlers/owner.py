@@ -1126,10 +1126,8 @@ async def addreply_command(update, context):
             await msg.reply_text("⚠️ Database ထဲ သိမ်းမရပါ။")
         return
 
-    storage_dir = (
-        Path(__file__).resolve().parent.parent
-        / "storage" / "media"
-    )
+    from paths import DATA_ROOT
+    storage_dir = DATA_ROOT / "storage" / "media"
     storage_dir.mkdir(parents=True, exist_ok=True)
 
     target = None
